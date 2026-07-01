@@ -35,8 +35,8 @@
 #define STATUS_H  24
 #define TEXT_X    8
 #define TEXT_Y    (TITLE_H + 4)
-#define TEXT_W    (WIN_W - 2 * TEXT_X)
-#define TEXT_H    (WIN_H - TITLE_H - STATUS_H - 8)
+/* Text-area extent tracks the LIVE window size (g_ed.fb_w/fb_h), not the
+ * WIN_W/WIN_H seeds — see text_w()/text_h() below. */
 
 #define TAB_WIDTH 4
 
@@ -44,7 +44,7 @@
  * provides a close button, so the editor only offers Save. */
 #define BTN_W 70
 #define BTN_H 24
-#define SAVE_X (WIN_W - BTN_W - 12)
+/* Save button is right-aligned to the live width — see save_x() below. */
 #define BTN_Y  ((TITLE_H - BTN_H) / 2)
 
 /* Synthetic arrow codes from Lumen's CSI translator. */
@@ -97,8 +97,13 @@ static int chrome_w(int sz, const char *s)
     return (int)strlen(s) * FONT_W;
 }
 
-static int vis_rows(void) { return TEXT_H / FONT_H; }
-static int vis_cols(void) { return TEXT_W / FONT_W; }
+/* Live layout — derived from the current window size at use time. */
+static int text_w(void) { return g_ed.fb_w - 2 * TEXT_X; }
+static int text_h(void) { return g_ed.fb_h - TITLE_H - STATUS_H - 8; }
+static int save_x(void) { return g_ed.fb_w - BTN_W - 12; }
+
+static int vis_rows(void) { return text_h() / FONT_H; }
+static int vis_cols(void) { return text_w() / FONT_W; }
 
 static void set_status(const char *msg, uint32_t color)
 {
@@ -330,13 +335,13 @@ static void render(void)
      * C_TERM_BG fill renders as translucent glass ghosting whatever is
      * behind the window. */
     draw_fill_rect(s, 0, 0, g_ed.fb_w, g_ed.fb_h, THEME_SURFACE);
-    draw_fill_rect(s, TEXT_X, TEXT_Y, TEXT_W, TEXT_H, THEME_SURFACE);
+    draw_fill_rect(s, TEXT_X, TEXT_Y, text_w(), text_h(), THEME_SURFACE);
 
     /* Title bar: editable path field, or filename + modified marker. */
     draw_fill_rect(s, 0, 0, g_ed.fb_w, TITLE_H, THEME_SURFACE_2);
     draw_fill_rect(s, 0, TITLE_H, g_ed.fb_w, 1, THEME_BORDER);
     if (g_ed.editing_name) {
-        int fx = 8, fy = 5, fw = SAVE_X - 16, fh = TITLE_H - 10;
+        int fx = 8, fy = 5, fw = save_x() - 16, fh = TITLE_H - 10;
         draw_fill_rect(s, fx, fy, fw, fh, THEME_INPUT_BG);
         draw_rect(s, fx, fy, fw, fh, THEME_ACCENT);
         chrome_text(15, fx + 6, fy + (fh - 16) / 2, g_ed.name_edit, THEME_TEXT);
@@ -349,7 +354,7 @@ static void render(void)
         snprintf(title, sizeof(title), "%s%s", base, g_ed.modified ? " *" : "");
         chrome_text(16, 12, (TITLE_H - 18) / 2, title, THEME_TEXT);
     }
-    draw_button(SAVE_X, "Save", 0);
+    draw_button(save_x(), "Save", 0);
 
     /* Text lines (bitmap font, fixed cells). */
     int vr = vis_rows(), vc = vis_cols();
@@ -376,7 +381,7 @@ static void render(void)
     }
 
     /* Status bar. */
-    int sy = WIN_H - STATUS_H;
+    int sy = g_ed.fb_h - STATUS_H;
     draw_fill_rect(s, 0, sy, g_ed.fb_w, STATUS_H, THEME_SURFACE_2);
     draw_fill_rect(s, 0, sy, g_ed.fb_w, 1, THEME_BORDER);
     char pos[48];
@@ -449,7 +454,8 @@ static void handle_key(char c)
 static void handle_click(int x, int y)
 {
     if (y < TITLE_H) {
-        if (x >= SAVE_X && x < SAVE_X + BTN_W) save_file();
+        int sx = save_x();
+        if (x >= sx && x < sx + BTN_W) save_file();
         else {
             /* Click the title text → edit the path (rename / save-as). */
             g_ed.editing_name = 1;
@@ -459,8 +465,8 @@ static void handle_click(int x, int y)
         g_ed.dirty = 1;
         return;
     }
-    if (x >= TEXT_X && x < TEXT_X + TEXT_W &&
-        y >= TEXT_Y && y < TEXT_Y + TEXT_H) {
+    if (x >= TEXT_X && x < TEXT_X + text_w() &&
+        y >= TEXT_Y && y < TEXT_Y + text_h()) {
         int row = g_ed.top + (y - TEXT_Y) / FONT_H;
         int col = g_ed.leftcol + (x - TEXT_X) / FONT_W;
         if (row >= g_ed.nlines) row = g_ed.nlines - 1;
@@ -491,7 +497,8 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    g_ed.lwin = lumen_window_create(g_ed.lfd, "Text Editor", WIN_W, WIN_H);
+    g_ed.lwin = lumen_window_create_ex(g_ed.lfd, "Text Editor", WIN_W, WIN_H,
+                                       LUMEN_WIN_FLAG_RESIZABLE);
     if (!g_ed.lwin) {
         dprintf(2, "[EDIT] lumen_window_create failed\n");
         close(g_ed.lfd);
@@ -525,6 +532,22 @@ int main(int argc, char **argv)
         if (r < 0) break;
         if (r == 1) {
             if (ev.type == LUMEN_EV_CLOSE_REQUEST) break;
+            if (ev.type == LUMEN_EV_RESIZED) {
+                if (lumen_window_apply_resize(g_ed.lwin, ev.resized.new_w,
+                                              ev.resized.new_h) == 0) {
+                    g_ed.fb_w = g_ed.lwin->w;
+                    g_ed.fb_h = g_ed.lwin->h;
+                    g_ed.surf = (surface_t){
+                        .buf = (uint32_t *)g_ed.lwin->backbuf,
+                        .w = g_ed.fb_w, .h = g_ed.fb_h,
+                        .pitch = g_ed.lwin->stride,
+                    };
+                    /* New (possibly smaller) text area: re-clamp scroll so the
+                     * cursor stays on-screen, mirroring the file manager. */
+                    scroll_to_cursor();
+                    g_ed.dirty = 1;
+                }
+            }
             if (ev.type == LUMEN_EV_KEY && ev.key.pressed)
                 handle_key((char)ev.key.keycode);
             if (ev.type == LUMEN_EV_MOUSE &&
