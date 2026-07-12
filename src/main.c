@@ -318,8 +318,11 @@ static void draw_button(int x, const char *label, int hot)
     draw_fill_rect(&g_ed.surf, x, BTN_Y, BTN_W, BTN_H,
                    hot ? THEME_ACCENT : THEME_SURFACE_2);
     int lw = chrome_w(14, label);
+    /* Label tracks the fill: on-accent token when hot (a hardcoded white
+     * vanished under a light accent), normal text on the resting surface (white
+     * vanished under the light theme). */
     chrome_text(14, x + (BTN_W - lw) / 2, BTN_Y + (BTN_H - 16) / 2,
-                label, 0x00FFFFFF);   /* white text on colored button */
+                label, hot ? THEME_TEXT_ON_ACCENT : THEME_TEXT);
 }
 
 static void render(void)
