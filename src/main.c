@@ -484,6 +484,40 @@ static void handle_click(int x, int y)
 
 /* ── Main ─────────────────────────────────────────────────────────────── */
 
+/* ── Top-bar app menu ─────────────────────────────────────────────────── */
+enum { CMD_SAVE = 1, CMD_RENAME, CMD_CLOSE };
+
+static void publish_menu(void)
+{
+    lumen_set_menu_t m;
+    glyph_menu_reset(&m, g_ed.lwin->id);
+    int f = glyph_menu_add_col(&m, "File");
+    glyph_menu_add_item(&m, f, "Save", CMD_SAVE);
+    glyph_menu_add_item(&m, f, "Rename...", CMD_RENAME);
+    glyph_menu_add_sep(&m, f);
+    glyph_menu_add_item(&m, f, "Close", CMD_CLOSE);
+    lumen_window_set_menu(g_ed.lwin, &m);
+}
+
+static void menu_invoke(uint32_t cmd)
+{
+    switch (cmd) {
+    case CMD_SAVE:
+        save_file();
+        scroll_to_cursor();
+        break;
+    case CMD_RENAME:
+        g_ed.editing_name = 1;
+        snprintf(g_ed.name_edit, sizeof(g_ed.name_edit), "%s", g_ed.path);
+        set_status("edit path, Enter to set, Esc to cancel", THEME_TEXT_DIM);
+        break;
+    case CMD_CLOSE:
+        g_ed.done = 1;
+        break;
+    }
+    g_ed.dirty = 1;
+}
+
 int main(int argc, char **argv)
 {
     /* Default to $HOME/untitled.txt (Lumen propagates the session's HOME)
@@ -515,6 +549,7 @@ int main(int argc, char **argv)
     };
 
     font_init();
+    publish_menu();
 
     struct sigaction sa;
     memset(&sa, 0, sizeof(sa));
@@ -551,6 +586,8 @@ int main(int argc, char **argv)
                     g_ed.dirty = 1;
                 }
             }
+            if (ev.type == LUMEN_EV_MENU_INVOKE)
+                menu_invoke(ev.menu.command);
             if (ev.type == LUMEN_EV_KEY && ev.key.pressed)
                 handle_key((char)ev.key.keycode);
             if (ev.type == LUMEN_EV_MOUSE &&
